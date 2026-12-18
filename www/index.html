@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15110e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EvoTranslator">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="description" content="EvoTranslator: terjemahkan kata dan kalimat antar bahasa, lengkap dengan bentuk kata, contoh pemakaian, speech to text dan text to speech.">
+<title>EvoTranslator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:wght@400;600;800&family=Instrument+Serif:ital@0;1&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header class="hd">
+    <h1>
+      <svg class="lg" viewBox="0 0 40 40" aria-hidden="true">
+        <defs><linearGradient id="lgg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffbe6b"/><stop offset="1" stop-color="#e8812a"/></linearGradient></defs>
+        <rect width="40" height="40" rx="11" fill="url(#lgg)"/>
+        <g fill="none" stroke="#15110e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 14h17m-4-4 4 4-4 4"/><path d="M29 26H12m4-4-4 4 4 4" opacity=".55"/>
+        </g>
+      </svg>
+      <span>EvoTranslator</span>
+    </h1>
+    <button class="ic" id="bHist" type="button" aria-label="Riwayat">
+      <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10a6.5 6.5 0 1 0 2-4.7M3 3.5v3h3"/><path d="M10 6.5V10l2.5 1.5"/></svg>
+    </button>
+  </header>
+
+  <main id="main">
+    <section class="langs">
+      <select id="from" class="fld" aria-label="Bahasa asal"></select>
+      <button class="ic" id="swap" type="button" aria-label="Tukar bahasa">
+        <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7h12m-3-3 3 3-3 3M16.5 13h-12m3-3-3 3 3 3"/></svg>
+      </button>
+      <select id="to" class="fld" aria-label="Bahasa tujuan"></select>
+    </section>
+
+    <section class="card" id="inCard">
+      <textarea id="src" rows="3" placeholder="Ketik kata atau kalimat…" autocomplete="off" autocapitalize="sentences" spellcheck="false" aria-label="Teks yang diterjemahkan"></textarea>
+      <div class="bar">
+        <button class="ic" id="mic" type="button" aria-label="Bicara (speech to text)">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="2.5" width="5" height="9" rx="2.5"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5"/></svg>
+        </button>
+        <button class="ic" id="spkSrc" type="button" aria-label="Dengarkan teks asal">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3l4 3.5v-11L6 8zM13.5 7a4 4 0 0 1 0 6M15.5 4.8a7 7 0 0 1 0 10.4"/></svg>
+        </button>
+        <button class="ic" id="clr" type="button" aria-label="Hapus" hidden>
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+        </button>
+        <span class="sp"></span>
+        <span id="cnt" class="mut"></span>
+        <button class="pri" id="go" type="button">Terjemahkan</button>
+      </div>
+    </section>
+
+    <p id="hint" class="hint" hidden></p>
+
+    <section class="card res" id="out" hidden>
+      <div class="lbl" id="outLbl"></div>
+      <div id="outTxt" class="otxt" lang=""></div>
+      <div class="bar">
+        <button class="ic" id="spkOut" type="button" aria-label="Dengarkan terjemahan">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3l4 3.5v-11L6 8zM13.5 7a4 4 0 0 1 0 6M15.5 4.8a7 7 0 0 1 0 10.4"/></svg>
+        </button>
+        <button class="ic" id="copy" type="button" aria-label="Salin terjemahan">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 7V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v6.5A1.5 1.5 0 0 0 5 13h2"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <section id="dict" hidden></section>
+    <div id="busy" class="busy" hidden><i></i><i></i><i></i></div>
+  </main>
+
+  <aside id="hist" class="hist" hidden>
+    <div class="hhd"><b>Riwayat</b><span class="sp"></span><button class="pill" id="hClear" type="button">Hapus semua</button><button class="pill" id="hClose" type="button">Tutup</button></div>
+    <div id="hList"></div>
+  </aside>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
