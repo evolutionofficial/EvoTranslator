@@ -91,44 +91,36 @@ async function translate(env, text, from, to) {
   return paras.map(p => p.map(() => res[k++]).join(' ')).join('\n').trim();
 }
 
-/* ---------- dictionary entry (word / short phrase) ---------- */
+/* ---------- dictionary entry (word / short phrase), in two small parallel calls ---------- */
 const arr = (v, n, f = x => String(x || '').trim()) => (Array.isArray(v) ? v : []).map(f).filter(Boolean).slice(0, n);
 function parseJSON(s) {
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('no json');
   return JSON.parse(s.slice(a, b + 1));
 }
-async function define(env, word, from, to, auto) {
+async function define(env, word, from, to, auto, part) {
   const sys = 'You are a precise bilingual dictionary. Reply with ONLY one valid JSON object, no markdown, no commentary.';
-  const user = `Source language: ${auto ? 'unknown (detect it)' : LANGS[from]}
-Target language: ${LANGS[to]}
-Entry: "${word}"
-
-Return JSON with exactly these keys:
-{"detected":"ISO 639-1 code of the entry's language",
-"pos":"part of speech written in Indonesian (kata kerja, kata benda, kata sifat, kata keterangan, frasa, ...)",
-"translations":["up to 5 translations in the target language, most common first"],
-"forms":[{"label":"form name in Indonesian","value":"the form"}],
-"related":["up to 5 synonyms or related words in the source language"],
-"examples":[{"src":"sentence in the source language","tgt":"its translation in the target language"}]}
-
-Rules:
-- If the entry is a verb, "forms" lists its inflections in the source language. English: base form, 3rd person singular, past, past participle, -ing form. Indonesian: root word plus common derived forms (me-, di-, ber-, ter-, -kan, -i, pe-an). Other languages: the main conjugations.
-- If a noun: plural or common derived forms. If an adjective: comparative, superlative or derived forms. Otherwise an empty array. At most 8 forms.
-- "examples": exactly 3 short natural sentences that use the entry, ideally in different forms. The "tgt" must be an accurate translation of "src".`;
+  const head = `Entry: "${word}"\nSource language: ${auto ? 'unknown, detect it' : LANGS[from]}\nTarget language: ${LANGS[to]}\n`;
+  const user = part === 'examples'
+    ? head + 'Return {"examples":[{"src":"...","tgt":"..."}]}: exactly 3 short natural sentences (max 10 words each) in the source language that use the entry, ideally in different forms, each with an accurate translation in the target language.'
+    : head + `Return {"detected":"ISO 639-1 code of the entry's language","pos":"part of speech in Indonesian (kata kerja, kata benda, kata sifat, frasa, ...)","translations":["up to 4 target-language translations, most common first"],"forms":[{"label":"form name in Indonesian","value":"the form"}],"related":["up to 4 source-language synonyms"]}.
+"forms": for a verb, its inflections in the source language (English: base, 3rd person singular, past, past participle, -ing; Indonesian: root plus common me-, di-, ber-, ter-, -kan, -i, pe-an forms; other languages: main conjugations). Noun: plural or derived forms. Adjective: comparative, superlative or derived forms. Otherwise []. At most 8.`;
   let lastErr;
   for (const model of DEFINE_MODELS) {
     try {
-      const r = await env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 700, temperature: 0.1 });
+      const r = await env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: part === 'examples' ? 320 : 400, temperature: 0.1 });
       const d = parseJSON(String(r.response || ''));
-      const det = LANGS[d.detected] ? d.detected : from;
+      if (part === 'examples') {
+        const examples = arr(d.examples, 3, e => e && e.src && e.tgt ? { src: String(e.src).trim().slice(0, 240), tgt: String(e.tgt).trim().slice(0, 240) } : null);
+        if (!examples.length) throw new Error('empty');
+        return { word, part, examples };
+      }
       const out = {
-        word, from: auto ? det : from, to,
+        word, part, from: auto ? (LANGS[d.detected] ? d.detected : from) : from, to,
         pos: String(d.pos || '').trim().slice(0, 40),
-        translations: arr(d.translations, 5),
+        translations: arr(d.translations, 4),
         forms: arr(d.forms, 8, f => f && f.value ? { label: String(f.label || '').trim().slice(0, 40), value: String(f.value).trim().slice(0, 60) } : null),
-        related: arr(d.related, 5),
-        examples: arr(d.examples, 3, e => e && e.src && e.tgt ? { src: String(e.src).trim().slice(0, 240), tgt: String(e.tgt).trim().slice(0, 240) } : null)
+        related: arr(d.related, 4)
       };
       if (!out.translations.length) throw new Error('empty');
       return out;
@@ -138,13 +130,13 @@ Rules:
 }
 
 /* ---------- http ---------- */
-async function cached(req, key, ctx, make) {
+async function cached(req, key, ctx, make, t0) {
   const cache = caches.default, ck = new Request('https://cache.evotranslator/' + key);
-  try { const hit = await cache.match(ck); if (hit) return new Response(hit.body, { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-cache': 'hit' } }); } catch (e) { /* no cache here */ }
+  try { const hit = await cache.match(ck); if (hit) return new Response(hit.body, { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-cache': 'hit', 'x-ms': String(Date.now() - t0) } }); } catch (e) { /* no cache here */ }
   const out = await make();
   const body = JSON.stringify(out);
   try { ctx.waitUntil(cache.put(ck, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=2592000' } }))); } catch (e) { /* ignore */ }
-  return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-ms': String(Date.now() - t0) } });
 }
 async function sameKey(a, b) {
   const e = new TextEncoder(), [x, y] = await Promise.all([crypto.subtle.digest('SHA-256', e.encode(a)), crypto.subtle.digest('SHA-256', e.encode(b))]);
@@ -153,6 +145,7 @@ async function sameKey(a, b) {
   return d === 0;
 }
 async function api(req, env, ctx, path) {
+  const t0 = Date.now();
   if (req.method !== 'POST') return J({ error: 'method' }, 405);
   const origin = req.headers.get('origin');
   if (origin && new URL(origin).host !== new URL(req.url).host) return J({ error: 'origin' }, 403);
@@ -171,7 +164,7 @@ async function api(req, env, ctx, path) {
       if (text.length > MAX_TEXT) return J({ error: 'too_long', max: MAX_TEXT }, 413);
       const from = auto ? await detect(env, text) : b.from;
       if (from === to) return J({ text, from, to, same: true });
-      return cached(req, `t/${from}/${to}/${text.toLowerCase()}`, ctx, async () => ({ text: await translate(env, text, from, to), from, to }));
+      return cached(req, `t/${from}/${to}/${text.toLowerCase()}`, ctx, async () => ({ text: await translate(env, text, from, to), from, to }), t0);
     }
     if (path === '/api/define') {
       const word = String(b.word || '').replace(/\s+/g, ' ').trim();
@@ -179,7 +172,8 @@ async function api(req, env, ctx, path) {
       if (word.length > MAX_WORD) return J({ error: 'too_long', max: MAX_WORD }, 413);
       const from = auto ? null : b.from;
       if (from && from === to) return J({ word, from, to, same: true, translations: [word], forms: [], related: [], examples: [] });
-      return cached(req, `d/${from || 'auto'}/${to}/${word.toLowerCase()}`, ctx, () => define(env, word, from || 'en', to, auto));
+      const part = b.part === 'examples' ? 'examples' : 'main';
+      return cached(req, `d2/${part}/${from || 'auto'}/${to}/${word.toLowerCase()}`, ctx, () => define(env, word, from || 'en', to, auto, part), t0);
     }
   } catch (e) {
     return J({ error: 'upstream' }, 502);
