@@ -3,7 +3,7 @@
 Aplikasi terjemahan (PWA) pribadi dari Evolution Digital Studio, tema sama dengan EvoLyric, EvoChord dan EvoBeat.
 
 ## Akses pribadi
-Semua `/api/*` butuh kunci akses. Pasang **secret** `ACCESS_KEY` di Cloudflare (Workers & Pages > evotranslator > Settings > Variables and Secrets > Add > tipe Secret). Pertama kali buka app, masukkan kunci itu; tersimpan di perangkat. Selama secret belum dipasang, API menolak semua permintaan. Jangan taruh kunci di repo (repo ini publik).
+Kunci akses bersifat opsional. Selama secret `ACCESS_KEY` belum dipasang, API **terbuka** (enak untuk testing, tapi siapa pun yang tahu link-nya bisa memakai kuota Workers AI). Begitu secret dipasang, semua `/api/*` butuh kunci itu. Pasang **secret** `ACCESS_KEY` di Cloudflare (Workers & Pages > evotranslator > Settings > Variables and Secrets > Add > tipe Secret). Pertama kali buka app, masukkan kunci itu; tersimpan di perangkat. Kunci tidak dicek di sisi app, jadi tanpa secret tidak ada layar kunci. Jangan taruh kunci di repo (repo ini publik).
 
 ## Fitur
 - **Dua kotak, terjemahan live**: hasil muncul di bawah saat mengetik atau bicara, tanpa tombol. Untuk kata, terjemahan cepat tampil dulu, kamus menyusul.

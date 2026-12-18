@@ -364,5 +364,6 @@
   if (!SR) { el.mic.style.opacity = '.55'; el.micA.style.opacity = el.micB.style.opacity = '.6'; }
   if (load('evotr.tab', 'text') === 'conv') tab('conv');
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () { /* offline shell is optional */ });
-  if (key) boot(); else showLock('');
+  /* No ACCESS_KEY on the server -> open, no lock screen. With one set, a missing or wrong stored key shows the lock. */
+  api('/api/ping', {}).then(boot, function (e) { if (e.status === 401) showLock(key ? 'Kunci tidak cocok atau sudah diganti.' : ''); else boot(); });
 })();
