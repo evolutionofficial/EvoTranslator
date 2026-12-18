@@ -1,8 +1,9 @@
 /* EvoTranslator edge worker. Static files come from ./www (ASSETS); only /api/* runs this code.
    POST /api/translate  {text, from, to}  ->  { text, from, to, same? }
    POST /api/define     {word, from, to}  ->  { word, pos, translations[], forms[], related[], examples[], from, to }
-   POST /api/ping       {}                ->  { ok: true }   (checks the access key)
-   Private: every call needs the header x-evo-key to equal the Cloudflare secret ACCESS_KEY (fails closed when unset).
+   POST /api/ping       {}                ->  { ok: true, open }   (checks the access key)
+   Private mode: once the Cloudflare secret ACCESS_KEY is set, every call needs the header x-evo-key to equal it.
+   While ACCESS_KEY is NOT set the API is open (handy for testing), so set it before sharing the link.
    Everything runs on Cloudflare Workers AI (binding "AI"), so there are no provider API keys. */
 
 const LANGS = {
@@ -155,9 +156,8 @@ async function api(req, env, ctx, path) {
   if (req.method !== 'POST') return J({ error: 'method' }, 405);
   const origin = req.headers.get('origin');
   if (origin && new URL(origin).host !== new URL(req.url).host) return J({ error: 'origin' }, 403);
-  if (!env.ACCESS_KEY) return J({ error: 'no_key' }, 503);
-  if (!await sameKey(req.headers.get('x-evo-key') || '', String(env.ACCESS_KEY))) return J({ error: 'auth' }, 401);
-  if (path === '/api/ping') return J({ ok: true });
+  if (env.ACCESS_KEY && !await sameKey(req.headers.get('x-evo-key') || '', String(env.ACCESS_KEY))) return J({ error: 'auth' }, 401);
+  if (path === '/api/ping') return J({ ok: true, open: !env.ACCESS_KEY });
   if (!env.AI) return J({ error: 'not_configured' }, 503);
   let b;
   try { b = await req.json(); } catch (e) { return J({ error: 'json' }, 400); }
