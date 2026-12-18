@@ -11,7 +11,7 @@
   var BY = {}; LANGS.forEach(function (l) { BY[l[0]] = l; });
   var $ = function (id) { return document.getElementById(id); };
   var el = { from: $('from'), to: $('to'), src: $('src'), mic: $('mic'), spkSrc: $('spkSrc'), clr: $('clr'), cnt: $('cnt'),
-    hint: $('hint'), outLbl: $('outLbl'), outTxt: $('outTxt'), spkOut: $('spkOut'), copy: $('copy'), dict: $('dict'), busy: $('busy'),
+    hint: $('hint'), outLbl: $('outLbl'), outMs: $('outMs'), outTxt: $('outTxt'), spkOut: $('spkOut'), copy: $('copy'), dict: $('dict'), busy: $('busy'),
     hist: $('hist'), hList: $('hList'), toast: $('toast'), lock: $('lock'), lockK: $('lockK'), lockM: $('lockM'),
     chat: $('chat'), cA: $('cA'), cB: $('cB'), micA: $('micA'), micB: $('micB'), cSpeak: $('cSpeak') };
 
@@ -21,6 +21,7 @@
   var conv = load('evotr.conv', { a: 'id', b: 'en', speak: true });
   var hist = load('evotr.hist', []);
   var key = load('evotr.key', '');
+  var dstate = { word: '', main: null, ex: null, from: null, to: null };
   var detected = null, lastOut = '', lastTo = 'en', token = 0, toastT, timer, ctrl, histT;
 
   function h(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
@@ -33,6 +34,7 @@
     return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-evo-key': k == null ? key : k }, body: JSON.stringify(body || {}), signal: signal }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok) { var e = new Error(j.error || 'http'); e.code = j.error; e.max = j.max; e.status = r.status; throw e; }
+        var ms = r.headers.get('x-ms'); j._ms = ms == null ? null : +ms; j._cache = r.headers.get('x-cache');
         return j;
       });
     });
@@ -99,7 +101,7 @@
   function schedule(now) {
     clearTimeout(timer);
     if (!el.src.value.trim()) { reset(); return; }
-    timer = setTimeout(run, now ? 0 : (isWord(el.src.value) ? 350 : 650));
+    timer = setTimeout(run, now ? 0 : (isWord(el.src.value) ? 250 : 450));
   }
   el.src.addEventListener('input', function () { sync(); schedule(false); });
   el.src.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && isWord(el.src.value)) { e.preventDefault(); schedule(true); } });
@@ -107,7 +109,7 @@
   function setBusy(b) { el.busy.hidden = !b; }
   function reset() {
     token++; clearTimeout(timer); if (ctrl) ctrl.abort();
-    setBusy(false); lastOut = ''; el.outTxt.textContent = ''; el.outLbl.textContent = name(prefs.to);
+    setBusy(false); lastOut = ''; el.outTxt.textContent = ''; el.outMs.textContent = ''; el.outLbl.textContent = name(prefs.to);
     el.dict.hidden = true; el.dict.innerHTML = ''; el.hint.hidden = true;
   }
 
@@ -129,35 +131,43 @@
     });
   }
 
+  function fmtMs(total, srv, cache) {
+    return '· ' + (total / 1000).toFixed(1) + ' dtk' + (cache === 'hit' ? ' (cache)' : srv != null ? ' (server ' + (srv / 1000).toFixed(1) + ')' : '');
+  }
   function run() {
     var text = el.src.value.trim();
     if (!text) { reset(); return; }
     if (ctrl) ctrl.abort();
     ctrl = new AbortController();
-    var my = ++token, sig = ctrl.signal, word = isWord(text);
-    setBusy(true); el.hint.hidden = true;
-    if (word) { el.dict.hidden = false; el.dict.innerHTML = ''; var w = h('div', 'sec wait'); w.appendChild(h('span', null, 'Memuat bentuk kata dan contoh…')); el.dict.appendChild(w); }
-    else { el.dict.hidden = true; el.dict.innerHTML = ''; }
+    var my = ++token, sig = ctrl.signal, word = isWord(text), t0 = performance.now();
+    setBusy(true); el.hint.hidden = true; el.outMs.textContent = '';
+    dstate = { word: text, main: null, ex: null, from: null, to: null };
+    if (word) { el.dict.hidden = false; drawDict(); } else { el.dict.hidden = true; el.dict.innerHTML = ''; }
 
-    /* 1) the fast machine translation is shown right away */
+    /* the machine translation and the two dictionary calls all start at once and each shows up as soon as it is ready */
     translateText(text, sig).then(function (r) {
       if (my !== token) return;
       setBusy(false); renderMain(text, r);
-      if (!word) return;
-      /* 2) the dictionary card (forms, examples) follows when it is ready */
-      return post('/api/define', { word: text, from: r.from || prefs.from, to: r.to || prefs.to }, sig).then(function (d) {
-        if (my !== token) return;
-        el.dict.innerHTML = ''; if (d.same) { el.dict.hidden = true; return; }
-        el.dict.hidden = false; renderDict(d, d.from || r.from, d.to || r.to);
-      }, function (e) {
-        if (my !== token || e.name === 'AbortError') return;
-        el.dict.hidden = true; el.dict.innerHTML = '';
-      });
+      el.outMs.textContent = fmtMs(performance.now() - t0, r._ms, r._cache);
+      dstate.from = dstate.from || r.from; dstate.to = r.to; if (word) drawDict();
     }).catch(function (e) {
       if (my !== token || e.name === 'AbortError') return;
-      setBusy(false); el.dict.hidden = true;
-      toast(errMsg(e), true);
+      setBusy(false); toast(errMsg(e), true);
     });
+    if (word) {
+      var base = { word: text, from: prefs.from, to: prefs.to };
+      var dfail = function (which) { return function (e) { if (my !== token || e.name === 'AbortError') return; dstate[which] = false; drawDict(); }; };
+      post('/api/define', { word: base.word, from: base.from, to: base.to, part: 'main' }, sig).then(function (d) {
+        if (my !== token) return;
+        dstate.main = d; dstate.from = d.from; dstate.to = d.to;
+        if (!lastOut && d.translations && d.translations[0] && !d.same) { setBusy(false); renderMain(text, { text: d.translations[0], from: d.from, to: d.to }); }
+        drawDict();
+      }, dfail('main'));
+      post('/api/define', { word: base.word, from: base.from, to: base.to, part: 'examples' }, sig).then(function (d) {
+        if (my !== token) return;
+        dstate.ex = d.examples || []; drawDict();
+      }, dfail('ex'));
+    }
   }
 
   /* ---------- render ---------- */
@@ -183,35 +193,43 @@
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function again(t) { el.src.value = t; sync(); schedule(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
-  function renderDict(r, from, to) {
-    var box = el.dict;
-    var s1 = h('div', 'sec'), hd = h('div', 'head');
-    hd.appendChild(h('span', 'w', r.word));
-    if (r.pos) hd.appendChild(h('span', 'tag', r.pos));
-    hd.appendChild(speakBtn(r.word, from));
-    s1.appendChild(hd);
-    if (r.translations.length > 1) {
-      var ch = h('div', 'chips'); ch.style.marginTop = '12px';
-      r.translations.forEach(function (t, i) {
-        var c = h('button', 'chip' + (i ? '' : ' main'), t); c.type = 'button';
-        c.onclick = function () { speak(t, to); };
-        ch.appendChild(c);
-      });
-      s1.appendChild(ch);
+  function waitSec(txt) { var w = h('div', 'sec wait'), b = h('div', 'busy'); b.appendChild(h('i')); b.appendChild(h('i')); b.appendChild(h('i')); w.appendChild(b); w.appendChild(h('span', null, txt)); return w; }
+  function drawDict() {
+    var d = dstate, box = el.dict; box.innerHTML = '';
+    if ((d.main && d.main.same) || (d.main === false && d.ex === false)) { box.hidden = true; return; }
+    box.hidden = false;
+    var r = d.main, from = (r && r.from) || d.from || prefs.from, to = (r && r.to) || d.to || prefs.to;
+    if (r === null) box.appendChild(waitSec('Memuat bentuk kata…'));
+    if (r) {
+      var s1 = h('div', 'sec'), hd = h('div', 'head');
+      hd.appendChild(h('span', 'w', d.word));
+      if (r.pos) hd.appendChild(h('span', 'tag', r.pos));
+      hd.appendChild(speakBtn(d.word, from));
+      s1.appendChild(hd);
+      if (r.translations.length > 1) {
+        var ch = h('div', 'chips'); ch.style.marginTop = '12px';
+        r.translations.forEach(function (t, i) {
+          var c = h('button', 'chip' + (i ? '' : ' main'), t); c.type = 'button';
+          c.onclick = function () { speak(t, to); };
+          ch.appendChild(c);
+        });
+        s1.appendChild(ch);
+      }
+      box.appendChild(s1);
+      if (r.forms.length) {
+        var s2 = sec('Bentuk kata'), g = h('div', 'forms');
+        r.forms.forEach(function (f) {
+          var fd = h('div', 'form'); fd.appendChild(h('small', null, f.label)); fd.appendChild(h('b', null, f.value));
+          fd.onclick = function () { speak(f.value, from); };
+          g.appendChild(fd);
+        });
+        s2.appendChild(g); box.appendChild(s2);
+      }
     }
-    box.appendChild(s1);
-    if (r.forms.length) {
-      var s2 = sec('Bentuk kata'), g = h('div', 'forms');
-      r.forms.forEach(function (f) {
-        var d = h('div', 'form'); d.appendChild(h('small', null, f.label)); d.appendChild(h('b', null, f.value));
-        d.onclick = function () { speak(f.value, from); };
-        g.appendChild(d);
-      });
-      s2.appendChild(g); box.appendChild(s2);
-    }
-    if (r.examples.length) {
-      var s3 = sec('Contoh pemakaian'), re = new RegExp('(' + r.word.split(/\s+/).map(esc).join('|') + ')', 'ig');
-      r.examples.forEach(function (e) {
+    if (d.ex === null && d.main !== false) box.appendChild(waitSec('Memuat contoh pemakaian…'));
+    if (d.ex && d.ex.length) {
+      var s3 = sec('Contoh pemakaian'), re = new RegExp('(' + d.word.split(/\s+/).map(esc).join('|') + ')', 'ig');
+      d.ex.forEach(function (e) {
         var row = h('div', 'ex'), t = h('div', 't'), s = h('div', 's');
         e.src.split(re).forEach(function (p, i) { s.appendChild(i % 2 ? h('mark', null, p) : document.createTextNode(p)); });
         t.appendChild(s); t.appendChild(h('div', 'g', e.tgt));
@@ -220,7 +238,7 @@
       });
       box.appendChild(s3);
     }
-    if (r.related.length) {
+    if (r && r.related.length) {
       var s4 = sec('Kata terkait'), c2 = h('div', 'chips');
       r.related.forEach(function (t) { var c = h('button', 'chip', t); c.type = 'button'; c.onclick = function () { again(t); }; c2.appendChild(c); });
       s4.appendChild(c2); box.appendChild(s4);
@@ -354,6 +372,7 @@
   var booted = false;
   function boot() {
     if (booted) return; booted = true;
+    api('/api/translate', { text: 'hi', from: 'en', to: 'id' }).catch(function () { /* warm-up only */ });   // wakes the translation model before the first real request
     var q = new URLSearchParams(location.search), t = q.get('q') || q.get('text');
     if (t) { tab('text'); el.src.value = t; sync(); schedule(true); }
   }

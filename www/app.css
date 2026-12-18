@@ -120,3 +120,5 @@ body.conv #pageConv{flex:1;min-height:0;width:100%;max-width:720px;margin:0 auto
 .lg.big{width:64px;height:64px}
 .fld.key{width:100%;flex:none;text-align:center;font-size:17px}
 .lockm{color:var(--bad);min-height:1.4em;font-size:14px}
+
+.lbl .ms{margin-left:8px;color:#7d7063;text-transform:none;letter-spacing:0;font-weight:400;font-size:12px}
