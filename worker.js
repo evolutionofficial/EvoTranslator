@@ -1,7 +1,9 @@
 /* EvoTranslator edge worker. Static files come from ./www (ASSETS); only /api/* runs this code.
    POST /api/translate  {text, from, to}  ->  { text, from, to, same? }
    POST /api/define     {word, from, to}  ->  { word, pos, translations[], forms[], related[], examples[], from, to }
-   Everything runs on Cloudflare Workers AI (binding "AI"), so no API keys and no login. */
+   POST /api/ping       {}                ->  { ok: true }   (checks the access key)
+   Private: every call needs the header x-evo-key to equal the Cloudflare secret ACCESS_KEY (fails closed when unset).
+   Everything runs on Cloudflare Workers AI (binding "AI"), so there are no provider API keys. */
 
 const LANGS = {
   id: 'Indonesian', en: 'English', jv: 'Javanese', su: 'Sundanese', zh: 'Chinese', ja: 'Japanese', ko: 'Korean',
@@ -9,7 +11,8 @@ const LANGS = {
   nl: 'Dutch', tr: 'Turkish', hi: 'Hindi', th: 'Thai', vi: 'Vietnamese', ms: 'Malay'
 };
 const MT_MODEL = '@cf/meta/m2m100-1.2b';
-const LLM_MODELS = ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-3.1-8b-instruct'];
+const FAST = '@cf/meta/llama-3.1-8b-instruct-fast', BIG = '@cf/meta/llama-3.3-70b-instruct-fp8-fast', TINY = '@cf/meta/llama-3.2-3b-instruct';
+const DEFINE_MODELS = [FAST, BIG];   /* fast first, the big model only when the fast one fails or returns broken JSON */
 const MAX_TEXT = 3000, MAX_WORD = 60, CHUNK = 350;
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...h } });
@@ -44,7 +47,7 @@ async function detect(env, text) {
   const g = guessLang(text);
   if (g.sure) return g.code;
   try {
-    const r = await env.AI.run(LLM_MODELS[1], {
+    const r = await env.AI.run(TINY, {
       messages: [{ role: 'system', content: 'Reply with only the ISO 639-1 code of the language of the text. Choose from: ' + Object.keys(LANGS).join(', ') + '.' }, { role: 'user', content: text.slice(0, 200) }],
       max_tokens: 5, temperature: 0
     });
@@ -71,7 +74,7 @@ async function mt(env, text, from, to) {
     const t = r && (r.translated_text || r.response);
     if (t) return String(t).trim();
   } catch (e) { /* use the LLM fallback below */ }
-  const r = await env.AI.run(LLM_MODELS[0], {
+  const r = await env.AI.run(FAST, {
     messages: [{ role: 'system', content: `Translate from ${LANGS[from]} to ${LANGS[to]}. Output only the translation, nothing else.` }, { role: 'user', content: text }],
     max_tokens: 600, temperature: 0.1
   });
@@ -113,9 +116,9 @@ Rules:
 - If a noun: plural or common derived forms. If an adjective: comparative, superlative or derived forms. Otherwise an empty array. At most 8 forms.
 - "examples": exactly 3 short natural sentences that use the entry, ideally in different forms. The "tgt" must be an accurate translation of "src".`;
   let lastErr;
-  for (const model of LLM_MODELS) {
+  for (const model of DEFINE_MODELS) {
     try {
-      const r = await env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 900, temperature: 0.2 });
+      const r = await env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 700, temperature: 0.1 });
       const d = parseJSON(String(r.response || ''));
       const det = LANGS[d.detected] ? d.detected : from;
       const out = {
@@ -142,10 +145,19 @@ async function cached(req, key, ctx, make) {
   try { ctx.waitUntil(cache.put(ck, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=2592000' } }))); } catch (e) { /* ignore */ }
   return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 }
+async function sameKey(a, b) {
+  const e = new TextEncoder(), [x, y] = await Promise.all([crypto.subtle.digest('SHA-256', e.encode(a)), crypto.subtle.digest('SHA-256', e.encode(b))]);
+  const u = new Uint8Array(x), v = new Uint8Array(y);
+  let d = 0; for (let i = 0; i < 32; i++) d |= u[i] ^ v[i];
+  return d === 0;
+}
 async function api(req, env, ctx, path) {
   if (req.method !== 'POST') return J({ error: 'method' }, 405);
   const origin = req.headers.get('origin');
   if (origin && new URL(origin).host !== new URL(req.url).host) return J({ error: 'origin' }, 403);
+  if (!env.ACCESS_KEY) return J({ error: 'no_key' }, 503);
+  if (!await sameKey(req.headers.get('x-evo-key') || '', String(env.ACCESS_KEY))) return J({ error: 'auth' }, 401);
+  if (path === '/api/ping') return J({ ok: true });
   if (!env.AI) return J({ error: 'not_configured' }, 503);
   let b;
   try { b = await req.json(); } catch (e) { return J({ error: 'json' }, 400); }
